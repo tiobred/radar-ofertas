@@ -19,7 +19,7 @@ const prev = arg('prev');
 const kv = publishedKV({ outDir, prevBaseUrl: prev });
 
 // Se a coleta for pulada (todas as buscas falharam), republica o estado anterior como está.
-const summary = await collect({ env: readEnv((k) => process.env[k]), kv });
+const summary = await collect({ env: readEnv((k) => process.env[k]), kv, concurrency: 1 });
 if (summary.mode === 'skipped') {
   for (const key of ['state/v1', 'site/v1', ...Array.from({ length: 16 }, (_, i) => `series/v1/${i}`)]) {
     const v = await kv.get(key);

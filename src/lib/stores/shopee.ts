@@ -6,7 +6,8 @@ import { StoreError, withRetry, type FetchLike, type RetryOptions } from './http
 export const SHOPEE_ENDPOINT = 'https://open-api.affiliate.shopee.com.br/graphql';
 export const SHOPEE_SORT_BEST_SELLING = 2;
 /** códigos de erro da Shopee que indicam limite de requisições */
-const RATE_LIMIT_CODES = new Set([10030]);
+// 10000 = "System Error" transitório que a Shopee devolve sob carga; 10030 = rate limit
+const RATE_LIMIT_CODES = new Set([10000, 10030]);
 
 export interface ShopeeCredentials {
   appId: string;
@@ -119,5 +120,5 @@ export async function fetchShopeeOffers(cred: ShopeeCredentials, s: ShopeeSearch
     });
     if (!res.ok) throw new StoreError(`shopee: HTTP ${res.status}`, res.status === 429 || res.status >= 500);
     return parseShopeeResponse(await res.json(), s.categoryId, at.toISOString());
-  }, deps);
+  }, { retries: 3, baseDelayMs: 1500, ...deps });
 }
