@@ -93,7 +93,7 @@ describe('collect', () => {
   it('nunca loga segredos', async () => {
     const log = vi.fn();
     const kv = memoryKV();
-    const failing = vi.fn(async () => new Response('{}', { status: 500 }));
+    const failing = vi.fn(async () => new Response('{}', { status: 400 }));
     await collect({
       env: { SHOPEE_APP_ID: 'APPID123', SHOPEE_APP_SECRET: 'TOPSECRET' },
       kv,

@@ -110,19 +110,19 @@ describe('Shopee', () => {
     });
     expect(out).toEqual([]);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(sleep).toHaveBeenCalledWith(500);
+    expect(sleep).toHaveBeenCalledWith(1500);
     const h = calls[1]!.headers as Record<string, string>;
     expect(h.authorization).toBe(shopeeAuthHeader('id', 1700000000, calls[1]!.body as string, 's'));
     expect(calls[1]!.method).toBe('POST');
   });
 
-  it('não faz retry em erro definitivo e desiste após 2 retentativas', async () => {
+  it('não faz retry em erro definitivo e desiste após 3 retentativas', async () => {
     const f401 = vi.fn(async () => json({}, 401));
     await expect(fetchShopeeOffers({ appId: 'a', secret: 'b' }, { keyword: 'k', categoryId: 'gpu' }, { fetchImpl: f401, sleep: async () => {} })).rejects.toThrow('HTTP 401');
     expect(f401).toHaveBeenCalledTimes(1);
     const f503 = vi.fn(async () => json({}, 503));
     await expect(fetchShopeeOffers({ appId: 'a', secret: 'b' }, { keyword: 'k', categoryId: 'gpu' }, { fetchImpl: f503, sleep: async () => {} })).rejects.toThrow('HTTP 503');
-    expect(f503).toHaveBeenCalledTimes(3);
+    expect(f503).toHaveBeenCalledTimes(4);
   });
 });
 
