@@ -1,12 +1,18 @@
-import type { Deal, ProductSummary, SiteData, Verdict } from '../shared/contract';
+import type { Deal, ProductSummary, SiteData, StoreId, Verdict } from '../shared/contract';
 import { STORE_LABEL } from '../shared/contract';
 import { openCurve, type CurveInfo } from './curve';
 import { buyUrl, loadSite } from './data';
 import { $, h, icon, s, safeUrl } from './dom';
-import { ago, brl, day, norm, num, pct, when } from './format';
+import { catIcon } from './icons';
+import { ago, brl, compact, day, norm, num, pct } from './format';
 
 /* ---------------- tema ---------------- */
 const root = document.documentElement;
+if (import.meta.env.DEV) {
+  // só em dev: ?tema=escuro|claro (para screenshots)
+  const t = new URLSearchParams(location.search).get('tema');
+  if (t) root.dataset.theme = t === 'escuro' ? 'dark' : 'light';
+}
 $('theme-toggle').addEventListener('click', () => {
   const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
   root.dataset.theme = next;
@@ -23,10 +29,15 @@ let data: SiteData;
 let catName = new Map<string, string>();
 let byId = new Map<string, ProductSummary>();
 
-const DEALS_STEP = 12;
-const CAT_STEP = 24;
-const deal = { cat: '', lowest: false, sort: 'drop', shown: DEALS_STEP };
-const cat = { q: '', cat: '', verdict: '', shown: CAT_STEP };
+// lotes múltiplos do nº de colunas da grade (2/3/4 colunas → 12; 5 colunas → 10)
+const wide = matchMedia('(min-width: 1200px)').matches;
+const STEP = wide ? 10 : 12;
+const CAT_STEP = wide ? 20 : 24;
+const EAGER = 4; // só a primeira linha de imagens carrega com prioridade
+const MAX_TOP = 60;
+let activeCat = '';
+const deal = { lowest: false, sort: 'drop', shown: STEP };
+const cat = { q: '', verdict: '', sort: '', shown: CAT_STEP };
 
 const VERDICT: Record<Verdict, string> = {
   'compra-agora': 'Compra agora',
@@ -35,7 +46,7 @@ const VERDICT: Record<Verdict, string> = {
   'sem-historico': 'Pouco histórico',
 };
 const catLabel = (id: string) => catName.get(id) ?? id;
-const store = (id: string) => STORE_LABEL[id as keyof typeof STORE_LABEL] ?? id;
+const store = (id: string) => STORE_LABEL[id as StoreId] ?? id;
 
 /* ---------------- carga ---------------- */
 async function boot() {
@@ -45,7 +56,7 @@ async function boot() {
   } catch (err) {
     console.error(err);
     $('load-error').hidden = false;
-    for (const id of ['deals', 'catalog', 'trends']) {
+    for (const id of ['deals', 'catalog', 'cats']) {
       const el = $(id);
       el.replaceChildren();
       el.removeAttribute('aria-busy');
@@ -60,16 +71,17 @@ async function boot() {
   renderHeader();
   renderStats();
   renderCountdown();
-  renderDealChips();
-  renderDeals();
-  renderTrends();
-  fillCatSelect();
+  renderCats();
+  setupTop();
+  renderTop();
   renderCatalog();
+  renderTrends();
   renderRecords();
 }
 $('retry').addEventListener('click', () => void boot());
 
 /* ---------------- cabeçalho / hero ---------------- */
+let upTimer = 0;
 function renderHeader() {
   const el = $('updated');
   const tick = () => {
@@ -77,7 +89,8 @@ function renderHeader() {
     el.title = new Date(data.generatedAt).toLocaleString('pt-BR');
   };
   tick();
-  setInterval(tick, 30_000);
+  clearInterval(upTimer);
+  upTimer = window.setInterval(tick, 30_000);
 }
 
 function renderStats() {
@@ -86,6 +99,7 @@ function renderStats() {
     const v = data.stats[k];
     dd.textContent = typeof v === 'number' ? num(v) : '—';
   }
+  $('days-word').textContent = data.stats.historyDays === 1 ? 'dia' : 'dias';
 }
 
 let cdTimer = 0;
@@ -112,47 +126,110 @@ function renderCountdown() {
         [d, d === 1 ? 'dia' : 'dias'],
         [pad(Math.floor((t % 86400) / 3600)), 'h'],
         [pad(Math.floor((t % 3600) / 60)), 'min'],
-        [pad(t % 60), 's'],
       ] as const).map(([v, u]) => h('span', null, h('b', null, String(v)), h('small', null, u))),
     );
   };
   tick();
-  cdTimer = window.setInterval(tick, 1000);
+  cdTimer = window.setInterval(tick, 15_000);
   box.hidden = false;
 }
 
-/* ---------------- peças comuns ---------------- */
-function thumb(url: string | undefined, label: string, size = 64) {
-  const fallback = () => h('span', { class: 'thumb thumb--empty', 'aria-hidden': 'true' }, label.slice(0, 1).toUpperCase());
-  const src = safeUrl(url);
-  if (!src) return fallback();
-  const img = h('img', {
-    class: 'thumb',
-    src,
-    alt: '',
-    width: size,
-    height: size,
-    loading: 'lazy',
-    decoding: 'async',
-    referrerpolicy: 'no-referrer',
-  });
-  img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
-  return img;
+/* ---------------- categorias (chips fixos no topo) ---------------- */
+function renderCats() {
+  const box = $('cats');
+  const chip = (id: string, label: string) => {
+    const b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(activeCat === id), 'data-cat': id }, catIcon(id || 'all'), h('span', null, label));
+    b.addEventListener('click', () => {
+      activeCat = id;
+      for (const c of box.children) c.setAttribute('aria-pressed', String(c === b));
+      b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      deal.shown = STEP;
+      cat.shown = CAT_STEP;
+      renderTop();
+      renderCatalog();
+    });
+    return b;
+  };
+  const cats = data.categories.filter((c) => c.count > 0);
+  box.replaceChildren(chip('', 'Tudo'), ...cats.map((c) => chip(c.id, c.name)));
 }
 
-function buyLink(affiliateUrl: string, storeId: string, label = 'Ir para a loja') {
-  return h(
-    'a',
-    { class: 'btn btn--buy', href: buyUrl(affiliateUrl), target: '_blank', rel: 'nofollow sponsored noopener', 'aria-label': `${label} (${store(storeId)}, abre em nova aba)` },
-    label,
-    icon('ext'),
-  );
+/* ---------------- card de produto ---------------- */
+interface CardModel {
+  id: string;
+  title: string;
+  categoryId: string;
+  store: StoreId;
+  shopName?: string;
+  imageUrl?: string;
+  affiliateUrl: string;
+  priceCents: number;
+  listCents?: number;
+  rating?: number;
+  sales?: number;
+  verdict?: Verdict;
+  available: boolean;
+  /** queda vs. mediana (dado do radar, confiável) */
+  dropPct?: number;
+  isLowest?: boolean;
+  medianCents: number | null;
+  lowestCents?: number;
+  lowestAt?: string;
+  targetCents?: number | null;
+  curve: () => CurveInfo;
 }
 
-function curveBtn(info: () => CurveInfo, title: string) {
-  const b = h('button', { class: 'btn btn--ghost', type: 'button', 'aria-label': `Ver curva de preço: ${title}` }, icon('curve'), 'Curva');
-  b.addEventListener('click', () => openCurve(info(), b));
-  return b;
+function fromProduct(p: ProductSummary): CardModel {
+  const drop = p.medianCents && p.lastCents < p.medianCents ? ((p.medianCents - p.lastCents) / p.medianCents) * 100 : undefined;
+  return {
+    id: p.id,
+    title: p.title,
+    categoryId: p.categoryId,
+    store: p.store,
+    shopName: p.shopName,
+    imageUrl: p.imageUrl,
+    affiliateUrl: p.affiliateUrl,
+    priceCents: p.lastCents,
+    listCents: p.listCents,
+    rating: p.rating,
+    sales: p.sales,
+    verdict: p.verdict,
+    available: p.available,
+    dropPct: drop,
+    medianCents: p.medianCents,
+    lowestCents: p.lowestCents,
+    lowestAt: p.lowestAt,
+    targetCents: p.targetCents,
+    curve: () => infoFromProduct(p),
+  };
+}
+
+function fromDeal(d: Deal): CardModel {
+  const p = byId.get(d.productId);
+  const base: CardModel = p
+    ? fromProduct(p)
+    : {
+        id: d.productId,
+        title: d.title,
+        categoryId: d.categoryId,
+        store: d.store,
+        available: true,
+        affiliateUrl: d.affiliateUrl,
+        priceCents: d.priceCents,
+        medianCents: d.medianCents,
+        curve: () => ({ id: d.productId, affiliateUrl: d.affiliateUrl, title: d.title, store: d.store, category: catLabel(d.categoryId), priceCents: d.priceCents, medianCents: d.medianCents, imageUrl: d.imageUrl }),
+      };
+  return {
+    ...base,
+    shopName: d.shopName ?? base.shopName,
+    imageUrl: d.imageUrl ?? base.imageUrl,
+    affiliateUrl: d.affiliateUrl,
+    priceCents: d.priceCents,
+    medianCents: d.medianCents,
+    dropPct: d.dropPct,
+    isLowest: d.isLowest,
+    curve: p ? () => ({ ...infoFromProduct(p), priceCents: d.priceCents }) : base.curve,
+  };
 }
 
 function infoFromProduct(p: ProductSummary): CurveInfo {
@@ -162,6 +239,7 @@ function infoFromProduct(p: ProductSummary): CurveInfo {
     title: p.title,
     store: p.store,
     category: catLabel(p.categoryId),
+    imageUrl: p.imageUrl,
     priceCents: p.lastCents,
     medianCents: p.medianCents,
     targetCents: p.targetCents,
@@ -171,242 +249,271 @@ function infoFromProduct(p: ProductSummary): CurveInfo {
   };
 }
 
-function infoFromDeal(d: Deal): CurveInfo {
-  const p = byId.get(d.productId);
-  return p
-    ? { ...infoFromProduct(p), priceCents: d.priceCents }
-    : { id: d.productId, affiliateUrl: d.affiliateUrl, title: d.title, store: d.store, category: catLabel(d.categoryId), priceCents: d.priceCents, medianCents: d.medianCents };
+function media(m: CardModel, eager: boolean) {
+  const fallback = () => h('span', { class: 'pc__ph' }, catIcon(m.categoryId), h('span', null, catLabel(m.categoryId)));
+  const src = safeUrl(m.imageUrl);
+  if (!src) return fallback();
+  const img = h('img', {
+    src,
+    alt: '',
+    width: 400,
+    height: 400,
+    loading: eager ? 'eager' : 'lazy',
+    fetchpriority: eager ? 'high' : null,
+    decoding: 'async',
+    referrerpolicy: 'no-referrer',
+  });
+  img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
+  return img;
 }
 
-function more(btn: HTMLElement, shown: number, total: number, step: number, verb: string) {
-  btn.hidden = shown >= total;
-  btn.textContent = `${verb} (+${Math.min(step, total - shown)} de ${num(total - shown)} restantes)`;
-}
+/** desconto anunciado pela loja (preço "de" vs. agora) — informativo, não é a nossa medida. */
+const storeOff = (m: CardModel) => (m.listCents && m.listCents > m.priceCents ? Math.round(((m.listCents - m.priceCents) / m.listCents) * 100) : 0);
 
-/* ---------------- 01 achados ---------------- */
-function renderDealChips() {
-  const counts = new Map<string, number>();
-  for (const d of data.deals) counts.set(d.categoryId, (counts.get(d.categoryId) ?? 0) + 1);
-  const chip = (id: string, label: string, n: number) => {
-    const b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(deal.cat === id) }, label, h('span', { class: 'chip__n mono' }, num(n)));
-    b.addEventListener('click', () => {
-      deal.cat = id;
-      deal.shown = DEALS_STEP;
-      for (const c of $('deal-chips').children) c.setAttribute('aria-pressed', String(c === b));
-      renderDeals();
-    });
-    return b;
-  };
-  const sorted = [...counts].sort((a, b) => b[1] - a[1]);
-  $('deal-chips').replaceChildren(chip('', 'Todas', data.deals.length), ...sorted.map(([id, n]) => chip(id, catLabel(id), n)));
-}
-
-function dealList(): Deal[] {
-  let list = data.deals.filter((d) => (!deal.cat || d.categoryId === deal.cat) && (!deal.lowest || d.isLowest));
-  if (deal.sort === 'price') list = [...list].sort((a, b) => a.priceCents - b.priceCents);
-  else if (deal.sort === 'recent') list = [...list].sort((a, b) => Date.parse(b.seenAt) - Date.parse(a.seenAt));
-  else list = [...list].sort((a, b) => b.dropPct - a.dropPct);
-  return list;
-}
-
-function dealCard(d: Deal) {
-  const shop = d.shopName ? `${store(d.store)} · ${d.shopName}` : store(d.store);
+function details(m: CardModel) {
+  const rows: [string, string][] = [];
+  rows.push(['Loja', m.shopName ? `${store(m.store)} · ${m.shopName}` : store(m.store)]);
+  rows.push(['Categoria', catLabel(m.categoryId)]);
+  if (m.rating) rows.push(['Avaliação', `${m.rating.toFixed(1).replace('.', ',')} de 5`]);
+  if (m.sales) rows.push(['Vendidos', num(m.sales)]);
+  const off = storeOff(m);
+  if (m.listCents && off > 0) rows.push(['Preço “de” da loja', `${brl(m.listCents)} (−${off}% anunciado pela loja)`]);
+  if (m.medianCents != null) rows.push(['Mediana 30 dias', brl(m.medianCents)]);
+  if (m.lowestCents != null) rows.push(['Menor já visto', m.lowestAt ? `${brl(m.lowestCents)} em ${day(m.lowestAt)}` : brl(m.lowestCents)]);
+  if (m.targetCents != null) rows.push(['Preço-alvo', brl(m.targetCents)]);
   return h(
-    'li',
-    { class: 'card' + (d.isLowest ? ' card--low' : '') },
+    'details',
+    { class: 'pdet' },
+    h('summary', null, 'Detalhes', s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'ic pdet__chev' }, s('path', { d: 'M6 9l6 6 6-6' }))),
     h(
       'div',
-      { class: 'card__top' },
-      h('p', { class: 'drop mono' }, h('b', null, `−${pct(d.dropPct)}%`), h('span', null, 'vs. mediana')),
-      d.isLowest ? h('p', { class: 'stamp' }, 'Menor preço já visto') : null,
+      { class: 'pdet__body' },
+      h('p', { class: 'pdet__title' }, m.title),
+      h('dl', null, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
+      h('p', { class: 'pdet__note' }, 'Preço à vista no app da loja. Desconto no Pix ou cupom, quando houver, aparece no checkout.'),
     ),
-    h(
-      'div',
-      { class: 'card__body' },
-      thumb(d.imageUrl, d.title),
-      h('div', null, h('h3', { class: 'card__title' }, d.title), h('p', { class: 'meta' }, catLabel(d.categoryId), ' · ', shop)),
-    ),
-    h(
-      'div',
-      { class: 'card__price' },
-      h('p', { class: 'price mono' }, brl(d.priceCents)),
-      h('p', { class: 'meta mono' }, `mediana ${brl(d.medianCents)}`, h('br'), h('time', { datetime: d.seenAt }, when(d.seenAt))),
-    ),
-    h('div', { class: 'card__act' }, buyLink(d.affiliateUrl, d.store), curveBtn(() => infoFromDeal(d), d.title)),
   );
 }
 
-function renderDeals() {
-  const list = dealList();
+function card(m: CardModel, eager = false) {
+  const href = buyUrl(m.affiliateUrl);
+  const off = storeOff(m);
+  const tags: (HTMLElement | null)[] = [];
+  if (m.isLowest !== undefined && m.dropPct != null) {
+    tags.push(h('span', { class: 'drop mono', title: 'Abaixo da mediana dos últimos 30 dias' }, `−${pct(Math.round(m.dropPct))}%`, h('span', { class: 'vh' }, ' abaixo da mediana de 30 dias')));
+    if (m.isLowest) tags.push(h('span', { class: 'seal seal--low' }, 'Menor preço já visto'));
+  } else if (m.verdict) {
+    tags.push(h('span', { class: `seal seal--${m.verdict}` }, VERDICT[m.verdict] ?? m.verdict));
+  }
+  if (!m.available) tags.push(h('span', { class: 'seal seal--off' }, 'Indisponível'));
+
+  // linha de referência sob o preço (sempre baseada no histórico do radar)
+  let ref: HTMLElement | null = null;
+  if (m.isLowest !== undefined && m.medianCents != null) ref = h('p', { class: 'pc__ref' }, 'mediana ', h('span', { class: 'mono' }, brl(m.medianCents)));
+  else if (m.dropPct != null && m.dropPct >= 1) ref = h('p', { class: 'pc__ref pc__ref--good' }, `${pct(Math.round(m.dropPct))}% abaixo da mediana`);
+  else if (m.medianCents != null) ref = h('p', { class: 'pc__ref' }, 'mediana ', h('span', { class: 'mono' }, brl(m.medianCents)));
+
+  const meta: (Node | string)[] = [];
+  if (m.rating) meta.push(h('span', { class: 'pc__rate' }, icon('star'), m.rating.toFixed(1).replace('.', ',')));
+  if (m.sales) meta.push(h('span', null, `${compact(m.sales)} vendidos`));
+  if (m.shopName) meta.push(h('span', { class: 'pc__shop' }, m.shopName));
+
+  const curveB = h('button', { class: 'pc__aux', type: 'button', 'aria-label': `Ver curva de preço: ${m.title}` }, icon('curve'), 'Curva');
+  curveB.addEventListener('click', () => openCurve(m.curve(), curveB));
+
+  return h(
+    'li',
+    { class: 'pc' + (m.available ? '' : ' pc--off') },
+    h(
+      'div',
+      { class: 'pc__media' },
+      h('a', { class: 'pc__img', href, target: '_blank', rel: 'nofollow sponsored noopener', tabindex: -1, 'aria-hidden': 'true' }, media(m, eager)),
+      tags.length ? h('div', { class: 'pc__tags' }, ...tags) : null,
+    ),
+    h(
+      'div',
+      { class: 'pc__body' },
+      h('h3', { class: 'pc__title', title: m.title }, m.title),
+      h(
+        'div',
+        { class: 'pc__prices' },
+        off >= 5 && m.listCents
+          ? h('p', { class: 'pc__was' }, h('s', null, h('span', { class: 'vh' }, 'de '), brl(m.listCents)), h('span', { class: 'pc__off', title: 'Desconto anunciado pela loja sobre o preço “de”' }, `−${off}% loja`))
+          : h('p', { class: 'pc__was', 'aria-hidden': 'true' }),
+        h('p', { class: 'price mono' }, h('span', { class: 'vh' }, 'por '), brl(m.priceCents)),
+        ref ?? h('p', { class: 'pc__ref', 'aria-hidden': 'true' }),
+      ),
+      h('p', { class: 'pc__meta' }, ...meta),
+      h(
+        'a',
+        { class: 'btn btn--buy', href, target: '_blank', rel: 'nofollow sponsored noopener', 'aria-label': `Ver na ${store(m.store)}: ${m.title} (abre em nova aba)` },
+        store(m.store).length <= 7 ? `Ver na ${store(m.store)}` : 'Ver na loja',
+        icon('ext'),
+      ),
+      h('div', { class: 'pc__foot' }, curveB, details(m)),
+    ),
+  );
+}
+
+function more(btn: HTMLElement, shown: number, total: number, step: number) {
+  btn.hidden = shown >= total;
+  btn.textContent = `Mostrar mais ${Math.min(step, total - shown)} · ${num(total - shown)} restantes`;
+}
+
+/** após "mostrar mais", leva o foco do teclado ao primeiro item novo. */
+function focusItem(list: HTMLElement, idx: number) {
+  const el = list.children[idx]?.querySelector<HTMLElement>('a.btn');
+  el?.focus({ preventScroll: true });
+}
+
+/* ---------------- 01 achados / mais vendidos ---------------- */
+const hasDeals = () => data.deals.length > 0;
+
+function setupTop() {
+  const deals = hasDeals();
+  $('deal-tools').hidden = !deals;
+  $('h-ofertas').textContent = deals ? 'Caiu abaixo do normal' : 'Mais vendidos agora';
+  $('ofertas-note').textContent = deals
+    ? 'Preço de hoje contra a mediana dos últimos 30 dias do próprio produto. Quanto maior o número, mais fora da curva.'
+    : 'O radar começou a anotar os preços há pouco. As quedas de preço aparecem aqui quando cada produto tiver alguns dias de histórico; até lá, estes são os mais vendidos nas lojas.';
+}
+
+function topList(): CardModel[] {
+  if (!hasDeals()) {
+    return data.products
+      .filter((p) => p.available && (!activeCat || p.categoryId === activeCat))
+      .sort((a, b) => (b.sales ?? 0) - (a.sales ?? 0))
+      .slice(0, MAX_TOP)
+      .map(fromProduct);
+  }
+  let list = data.deals.filter((d) => (!activeCat || d.categoryId === activeCat) && (!deal.lowest || d.isLowest));
+  if (deal.sort === 'price') list = [...list].sort((a, b) => a.priceCents - b.priceCents);
+  else if (deal.sort === 'recent') list = [...list].sort((a, b) => Date.parse(b.seenAt) - Date.parse(a.seenAt));
+  else list = [...list].sort((a, b) => b.dropPct - a.dropPct);
+  return list.map(fromDeal);
+}
+
+function renderTop() {
+  const list = topList();
   const ol = $('deals');
   ol.removeAttribute('aria-busy');
-  ol.replaceChildren(...list.slice(0, deal.shown).map(dealCard));
-  if (!list.length) ol.append(h('li', { class: 'empty' }, data.deals.length ? 'Nada com esse filtro hoje. Tente outra categoria.' : 'Nenhuma queda relevante registrada hoje. Volte mais tarde.'));
-  $('deal-count').textContent = `${num(list.length)} ${list.length === 1 ? 'achado' : 'achados'}`;
-  more($('deals-more'), deal.shown, list.length, DEALS_STEP, 'Ver mais');
+  ol.replaceChildren(...list.slice(0, deal.shown).map((m, i) => card(m, i < EAGER)));
+  if (!list.length) {
+    ol.append(
+      h(
+        'li',
+        { class: 'empty' },
+        hasDeals() ? 'Nenhuma queda nessa categoria hoje. Veja o catálogo abaixo ou escolha outra categoria.' : 'Nada disponível nessa categoria agora.',
+      ),
+    );
+  }
+  const n = list.length;
+  $('deal-count').textContent = hasDeals()
+    ? `${num(n)} ${n === 1 ? 'achado' : 'achados'}${activeCat ? ` em ${catLabel(activeCat)}` : ''}`
+    : activeCat
+      ? catLabel(activeCat)
+      : '';
+  more($('deals-more'), deal.shown, n, STEP);
 }
 
 $('deals-more').addEventListener('click', () => {
   const before = deal.shown;
-  deal.shown += DEALS_STEP;
-  renderDeals();
+  deal.shown += STEP;
+  renderTop();
   focusItem($('deals'), before);
 });
 $<HTMLInputElement>('deal-lowest').addEventListener('change', (e) => {
   deal.lowest = (e.target as HTMLInputElement).checked;
-  deal.shown = DEALS_STEP;
-  if (data) renderDeals();
+  deal.shown = STEP;
+  if (data) renderTop();
 });
 $<HTMLSelectElement>('deal-sort').addEventListener('change', (e) => {
   deal.sort = (e.target as HTMLSelectElement).value;
-  if (data) renderDeals();
+  if (data) renderTop();
 });
 
-/** após "mostrar mais", leva o foco do teclado ao primeiro item novo. */
-function focusItem(list: HTMLElement, idx: number) {
-  const el = list.children[idx]?.querySelector<HTMLElement>('a,button');
-  el?.focus({ preventScroll: true });
-}
-
-/* ---------------- 02 termômetro ---------------- */
-function renderTrends() {
-  const ul = $('trends');
-  ul.replaceChildren(
-    ...[...data.trends]
-      .sort((a, b) => a.changePct - b.changePct)
-      .map((t) => {
-        const dir = t.direction;
-        const word = dir === 'down' ? 'caiu' : dir === 'up' ? 'subiu' : 'estável';
-        const total = Math.max(1, t.total);
-        return h(
-          'li',
-          { class: `tcell t--${dir}` },
-          h('p', { class: 'tcell__name' }, catLabel(t.categoryId)),
-          h(
-            'p',
-            { class: 'tcell__pct mono', 'aria-label': `${word} ${pct(Math.abs(t.changePct))}%` },
-            icon(dir === 'down' ? 'down' : dir === 'up' ? 'up' : 'flat'),
-            `${t.changePct > 0 ? '+' : t.changePct < 0 ? '−' : ''}${pct(Math.abs(t.changePct))}%`,
-          ),
-          h(
-            'div',
-            { class: 'bar', 'aria-hidden': 'true' },
-            h('span', { class: 'bar__down', style: `width:${(t.down / total) * 100}%` }),
-            h('span', { class: 'bar__up', style: `width:${(t.up / total) * 100}%` }),
-          ),
-          h('p', { class: 'meta mono' }, `${num(t.down)} caíram · ${num(t.up)} subiram · ${num(t.total)} no total`),
-        );
-      }),
-  );
-  if (!data.trends.length) ul.append(h('li', { class: 'empty' }, 'Ainda sem um mês completo de dados para comparar.'));
-}
-
-/* ---------------- 03 catálogo ---------------- */
+/* ---------------- 02 catálogo ---------------- */
 const index = new Map<string, string>();
-function fillCatSelect() {
-  const sel = $<HTMLSelectElement>('cat-cat');
-  sel.replaceChildren(
-    h('option', { value: '' }, 'Todas as categorias'),
-    ...data.categories.map((c) => h('option', { value: c.id }, `${c.name} (${num(c.count)})`)),
-  );
-  sel.value = cat.cat;
-  index.clear();
-  for (const p of data.products) index.set(p.id, norm(`${p.title} ${catLabel(p.categoryId)} ${store(p.store)} ${p.shopName ?? ''}`));
-}
 
 function catList(): ProductSummary[] {
+  if (index.size !== data.products.length) {
+    index.clear();
+    for (const p of data.products) index.set(p.id, norm(`${p.title} ${catLabel(p.categoryId)} ${store(p.store)} ${p.shopName ?? ''}`));
+  }
   const terms = norm(cat.q).split(' ').filter(Boolean);
-  return data.products.filter((p) => {
-    if (cat.cat && p.categoryId !== cat.cat) return false;
+  const list = data.products.filter((p) => {
+    if (activeCat && p.categoryId !== activeCat) return false;
     if (cat.verdict && p.verdict !== cat.verdict) return false;
     if (!terms.length) return true;
     const txt = index.get(p.id) ?? '';
     return terms.every((t) => txt.includes(t));
   });
-}
-
-function spark(values: number[]) {
-  const W = 96, H = 28;
-  if (values.length < 2) return h('span', { class: 'spark spark--none', 'aria-hidden': 'true' }, '—');
-  const mn = Math.min(...values), mx = Math.max(...values), span = mx - mn || 1;
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * (W - 4) + 2).toFixed(1)},${(H - 3 - ((v - mn) / span) * (H - 6)).toFixed(1)}`);
-  const last = pts[pts.length - 1]!.split(',');
-  const first = values[0]!, end = values[values.length - 1]!;
-  return s(
-    'svg',
-    { class: `spark ${end < first ? 'spark--down' : end > first ? 'spark--up' : ''}`, viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true' },
-    s('polyline', { points: pts.join(' ') }),
-    s('circle', { cx: last[0]!, cy: last[1]!, r: 2.5 }),
-  );
-}
-
-/** "Ver detalhes": título completo e o que a loja informa sobre o produto. */
-function details(p: ProductSummary) {
-  const rows: [string, string][] = [];
-  if (p.shopName) rows.push(['Vendedor', p.shopName]);
-  if (p.rating) rows.push(['Avaliação', `${p.rating.toFixed(1).replace('.', ',')} de 5`]);
-  if (p.sales) rows.push(['Vendidos', num(p.sales)]);
-  if (p.listCents) rows.push(['Preço "de" na loja', brl(p.listCents)]);
-  rows.push(['Menor já visto', `${brl(p.lowestCents)} em ${day(p.lowestAt)}`]);
-  if (p.targetCents != null) rows.push(['Preço-alvo', brl(p.targetCents)]);
-  return h(
-    'details',
-    { class: 'pdet' },
-    h('summary', null, 'Ver detalhes'),
-    h('p', { class: 'pdet__title' }, p.title),
-    h('dl', null, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, v)])),
-    h('p', { class: 'meta' }, 'Preço à vista no app da loja. Descontos de Pix ou cupom aparecem só no checkout.'),
-  );
-}
-
-function productCard(p: ProductSummary) {
-  return h(
-    'li',
-    { class: 'pcard' + (p.available ? '' : ' pcard--off') },
-    h(
-      'div',
-      { class: 'pcard__head' },
-      h('span', { class: `seal seal--${p.verdict}` }, VERDICT[p.verdict] ?? p.verdict),
-      h('span', { class: 'meta' }, catLabel(p.categoryId), ' · ', store(p.store)),
-    ),
-    h('div', { class: 'pcard__body' }, thumb(p.imageUrl, p.title, 72), h('h3', { class: 'pcard__title' }, p.title)),
-    details(p),
-    h(
-      'div',
-      { class: 'pcard__nums' },
-      h('div', null, h('p', { class: 'price price--sm mono' }, brl(p.lastCents)), h('p', { class: 'meta mono' }, p.available ? `menor ${brl(p.lowestCents)}` : 'indisponível agora')),
-      spark(p.spark),
-    ),
-    h('div', { class: 'card__act' }, buyLink(p.affiliateUrl, p.store, 'Loja'), curveBtn(() => infoFromProduct(p), p.title)),
-  );
+  const below = (p: ProductSummary) => (p.medianCents ? (p.medianCents - p.lastCents) / p.medianCents : -Infinity);
+  if (cat.sort === 'sales') list.sort((a, b) => (b.sales ?? 0) - (a.sales ?? 0));
+  else if (cat.sort === 'price') list.sort((a, b) => a.lastCents - b.lastCents);
+  else if (cat.sort === 'price-desc') list.sort((a, b) => b.lastCents - a.lastCents);
+  else if (cat.sort === 'drop') list.sort((a, b) => below(b) - below(a));
+  return list;
 }
 
 function renderCatalog() {
   const list = catList();
   const ul = $('catalog');
   ul.removeAttribute('aria-busy');
-  ul.replaceChildren(...list.slice(0, cat.shown).map(productCard));
-  if (!list.length) ul.append(h('li', { class: 'empty' }, 'Nada encontrado. Tente um termo mais curto, tipo "4060" ou "ssd".'));
-  $('cat-count').textContent = `${num(list.length)} de ${num(data.products.length)} produtos`;
-  more($('cat-more'), cat.shown, list.length, CAT_STEP, 'Mostrar mais');
+  ul.replaceChildren(...list.slice(0, cat.shown).map((p) => card(fromProduct(p))));
+  if (!list.length) ul.append(h('li', { class: 'empty' }, 'Nada encontrado. Tente um termo mais curto, tipo “4060” ou “ssd”, ou limpe os filtros.'));
+  const parts = [`${num(list.length)} de ${num(data.products.length)} produtos`];
+  if (activeCat) parts.push(catLabel(activeCat));
+  if (cat.q.trim()) parts.push(`“${cat.q.trim()}”`);
+  $('cat-count').textContent = parts.join(' · ');
+  $('cat-clear').hidden = !(activeCat || cat.q.trim() || cat.verdict);
+  more($('cat-more'), cat.shown, list.length, CAT_STEP);
 }
 
+const qInput = $<HTMLInputElement>('q');
 let qTimer = 0;
-$<HTMLInputElement>('cat-q').addEventListener('input', (e) => {
+qInput.addEventListener('input', () => {
   clearTimeout(qTimer);
   qTimer = window.setTimeout(() => {
-    cat.q = (e.target as HTMLInputElement).value;
+    const was = cat.q.trim();
+    cat.q = qInput.value;
     cat.shown = CAT_STEP;
-    if (data) renderCatalog();
+    if (!data) return;
+    renderCatalog();
+    // ao começar uma busca, leva o catálogo para a vista
+    if (!was && cat.q.trim()) toCatalog();
   }, 180);
 });
-for (const [id, key] of [['cat-cat', 'cat'], ['cat-verdict', 'verdict']] as const) {
+$<HTMLFormElement>('search-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  clearTimeout(qTimer);
+  cat.q = qInput.value;
+  cat.shown = CAT_STEP;
+  if (!data) return;
+  renderCatalog();
+  toCatalog();
+  qInput.blur();
+});
+function toCatalog() {
+  const top = $('catalogo').getBoundingClientRect().top;
+  if (top > innerHeight * 0.5 || top < -10) $('catalogo').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
+for (const [id, key] of [['cat-verdict', 'verdict'], ['cat-sort', 'sort']] as const) {
   $<HTMLSelectElement>(id).addEventListener('change', (e) => {
     cat[key] = (e.target as HTMLSelectElement).value;
     cat.shown = CAT_STEP;
     if (data) renderCatalog();
   });
 }
+$('cat-clear').addEventListener('click', () => {
+  cat.q = '';
+  qInput.value = '';
+  cat.verdict = '';
+  $<HTMLSelectElement>('cat-verdict').value = '';
+  if (activeCat) $('cats').querySelector<HTMLButtonElement>('[data-cat=""]')?.click();
+  else renderCatalog();
+});
 $('cat-more').addEventListener('click', () => {
   const before = cat.shown;
   cat.shown += CAT_STEP;
@@ -414,22 +521,50 @@ $('cat-more').addEventListener('click', () => {
   focusItem($('catalog'), before);
 });
 
+/* ---------------- 03 termômetro ---------------- */
+function renderTrends() {
+  const ul = $('trends');
+  $('termometro').hidden = !data.trends.length;
+  const max = Math.max(1, ...data.trends.map((t) => Math.abs(t.changePct)));
+  ul.replaceChildren(
+    ...[...data.trends]
+      .sort((a, b) => a.changePct - b.changePct)
+      .map((t) => {
+        const dir = t.direction;
+        const word = dir === 'down' ? 'caiu' : dir === 'up' ? 'subiu' : 'estável';
+        const sign = t.changePct > 0 ? '+' : t.changePct < 0 ? '−' : '';
+        return h(
+          'li',
+          { class: `trow t--${dir}`, title: `${num(t.down)} caíram · ${num(t.up)} subiram · ${num(t.total)} no total` },
+          h('span', { class: 'trow__name' }, catIcon(t.categoryId), catLabel(t.categoryId)),
+          h('span', { class: 'trow__bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(4, (Math.abs(t.changePct) / max) * 100)}%` })),
+          h('span', { class: 'trow__pct mono', 'aria-label': `${word} ${pct(Math.abs(t.changePct))}%` }, `${sign}${pct(Math.abs(t.changePct))}%`),
+        );
+      }),
+  );
+}
+
 /* ---------------- 04 recordes ---------------- */
 function renderRecords() {
   const ol = $('records');
-  const sec = $('recordes');
-  sec.hidden = !data.records.length;
+  $('recordes').hidden = !data.records.length;
   ol.replaceChildren(
     ...data.records.map((r) => {
       const p = byId.get(r.productId);
-      return h(
-        'li',
-        { class: 'rec' },
-        h('p', { class: 'rec__pct mono' }, `−${pct(r.dropPct)}%`),
-        h('div', { class: 'rec__main' }, h('p', { class: 'rec__title' }, r.title), h('p', { class: 'meta' }, store(r.store), ' · ', h('time', { datetime: r.day }, day(r.day)))),
-        h('p', { class: 'rec__price mono' }, brl(r.priceCents), h('span', { class: 'meta' }, `mediana na época ${brl(r.referenceCents)}`)),
-        p ? curveBtn(() => infoFromProduct(p), r.title) : null,
+      const title = h('span', { class: 'rec__title' }, r.title);
+      const main = h(
+        'div',
+        { class: 'rec__main' },
+        title,
+        h('span', { class: 'rec__meta' }, `${store(r.store)} · `, h('time', { datetime: r.day }, day(r.day)), ` · mediana ${brl(r.referenceCents)}`),
       );
+      let btn: HTMLElement | null = null;
+      if (p) {
+        const b = h('button', { class: 'rec__btn', type: 'button', 'aria-label': `Ver curva de preço: ${r.title}` }, icon('curve'));
+        b.addEventListener('click', () => openCurve(infoFromProduct(p), b));
+        btn = b;
+      }
+      return h('li', { class: 'rec' }, h('span', { class: 'rec__pct mono' }, `−${pct(Math.round(r.dropPct))}%`), main, h('span', { class: 'rec__price mono' }, brl(r.priceCents)), btn);
     }),
   );
 }

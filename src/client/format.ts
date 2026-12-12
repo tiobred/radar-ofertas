@@ -12,6 +12,9 @@ export function brl(cents: number): string {
 }
 
 export const num = (n: number): string => int.format(n);
+const cmp = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
+/** 4911 -> "4,9 mil" */
+export const compact = (n: number): string => cmp.format(n);
 export const pct = (n: number): string => pctFmt.format(n);
 
 const hm = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });

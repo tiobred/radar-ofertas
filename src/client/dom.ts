@@ -44,6 +44,8 @@ const ICONS = {
   up: 'M12 19V5M6 11l6-6 6 6',
   down: 'M12 5v14M6 13l6 6 6-6',
   flat: 'M5 12h14M15 8l4 4-4 4',
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
+  info: 'M12 8v.5M12 11v5M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z',
 } as const;
 export type IconName = keyof typeof ICONS;
 

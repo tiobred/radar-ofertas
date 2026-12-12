@@ -23,8 +23,8 @@ async function getJson<T>(url: string): Promise<T> {
 
 export async function loadSite(): Promise<SiteData> {
   if (import.meta.env.DEV) {
-    const mod = await import('../fixtures/site-data.sample.json');
-    return structuredClone(mod.default) as unknown as SiteData;
+    const [mod, dev] = await Promise.all([import('../fixtures/site-data.sample.json'), import('../fixtures/dev')]);
+    return dev.adapt(structuredClone(mod.default) as unknown as SiteData, new URLSearchParams(location.search));
   }
   const data = await getJson<SiteData>(`${DATA}radar.json`);
   if (!data || data.schema !== 1) throw new Error('formato inesperado');

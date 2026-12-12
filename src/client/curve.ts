@@ -2,7 +2,7 @@ import type uPlotType from 'uplot';
 import type { ProductSeries, StoreId } from '../shared/contract';
 import { STORE_LABEL } from '../shared/contract';
 import { buyUrl, loadSeries } from './data';
-import { $, h, icon } from './dom';
+import { $, h, icon, safeUrl } from './dom';
 import { brl, day, dayShort, num } from './format';
 
 export interface CurveInfo {
@@ -11,6 +11,7 @@ export interface CurveInfo {
   title: string;
   store: StoreId;
   category: string;
+  imageUrl?: string;
   priceCents: number;
   medianCents?: number | null;
   targetCents?: number | null;
@@ -36,6 +37,10 @@ export function openCurve(info: CurveInfo, from?: HTMLElement) {
   current = { info, series: null };
   $('curve-title').textContent = info.title;
   $('curve-meta').textContent = `${info.category} · ${STORE_LABEL[info.store] ?? info.store}`;
+  const src = safeUrl(info.imageUrl);
+  const thumb = $('curve-thumb');
+  thumb.hidden = !src;
+  thumb.replaceChildren(...(src ? [h('img', { src, alt: '', width: 64, height: 64, decoding: 'async', referrerpolicy: 'no-referrer' })] : []));
   renderNums(info, null);
   renderFoot(info);
   if (!dlg.open) {
