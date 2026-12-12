@@ -1,0 +1,199 @@
+---
+import Base from '../layouts/Base.astro';
+import { BRAND } from '../../config/brand';
+
+const year = new Date().getFullYear();
+const hasTelegram = Boolean(BRAND.telegramUrl);
+const hasWhatsapp = Boolean(BRAND.whatsappUrl);
+const skel = (n: number) => Array.from({ length: n });
+---
+
+<Base>
+  <a class="skip" href="#achados">Pular para os achados</a>
+
+  <div class="demo-bar" id="demo-bar" hidden>
+    <span class="tag">Demo</span> Dados de demonstração — o radar real entra no ar em breve
+  </div>
+
+  <header class="top">
+    <div class="wrap top__in">
+      <a class="logo" href={import.meta.env.BASE_URL} aria-label={`${BRAND.name}, início`}>
+        <svg class="logo__mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="5" /><path d="M6 9h4l5 9 4-5 7 10M21 23h5v-5" /></svg>
+        <span>{BRAND.name}</span>
+      </a>
+      <p class="top__status mono" aria-live="polite"><span class="pulse" aria-hidden="true"></span><span id="updated">carregando…</span></p>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Alternar tema claro ou escuro">
+        <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>
+        <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <p class="eyebrow">Boletim diário de preços · hardware e tecnologia</p>
+      <h1 id="hero-title" class="hero__title">{BRAND.tagline}</h1>
+      <p class="hero__lede">
+        Anotamos o menor preço de cada produto todo dia. Quando algo fica abaixo da mediana dos últimos 30 dias, aparece aqui —
+        com a curva para você conferir se o desconto é real.
+      </p>
+      <dl class="stats" id="stats">
+        <div><dt>Produtos monitorados</dt><dd class="mono" data-stat="productsTracked"><span class="sk sk--num"></span></dd></div>
+        <div><dt>Ofertas hoje</dt><dd class="mono" data-stat="offersToday"><span class="sk sk--num"></span></dd></div>
+        <div><dt>Dias de histórico</dt><dd class="mono" data-stat="historyDays"><span class="sk sk--num"></span></dd></div>
+      </dl>
+      {
+        (hasTelegram || hasWhatsapp) && (
+          <div class="hero__cta">
+            {hasTelegram && (
+              <a class="btn btn--ink" href={BRAND.telegramUrl} target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3 11l6 2 2 6 3-4 5 4 2-15zM9 13l9-6-6 8" /></svg>
+                Alertas no Telegram
+              </a>
+            )}
+            {hasWhatsapp && (
+              <a class="btn" href={BRAND.whatsappUrl} target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.1L4 20z" /></svg>
+                Canal no WhatsApp
+              </a>
+            )}
+          </div>
+        )
+      }
+    </section>
+
+    <aside class="countdown" id="countdown" hidden aria-label="Próxima data de ofertas">
+      <div class="wrap countdown__in">
+        <p class="countdown__label"><span class="eyebrow">Próxima data forte</span> <strong id="cd-name"></strong></p>
+        <p class="countdown__clock mono" id="cd-clock" role="timer" aria-live="off"></p>
+      </div>
+    </aside>
+
+    <div id="load-error" class="wrap state-error" hidden role="alert">
+      <p><strong>Não deu para carregar o radar agora.</strong> Pode ser a sua conexão ou a gente atualizando os dados.</p>
+      <button class="btn btn--ink" type="button" id="retry">Tentar de novo</button>
+    </div>
+
+    <section class="sec wrap" id="achados" aria-labelledby="h-achados">
+      <header class="sec__head">
+        <p class="sec__num">01 · Achados</p>
+        <h2 id="h-achados">Caiu abaixo da mediana hoje</h2>
+        <p class="sec__note">Comparado com o menor preço diário dos últimos 30 dias. Quanto maior o número, mais fora da curva.</p>
+      </header>
+      <div class="toolbar">
+        <div class="chips" id="deal-chips" role="group" aria-label="Filtrar por categoria"></div>
+        <div class="toolbar__row">
+          <label class="switch">
+            <input type="checkbox" id="deal-lowest" />
+            <span class="switch__ui" aria-hidden="true"></span>
+            Só menor preço já visto
+          </label>
+          <label class="select">
+            <span class="vh">Ordenar por</span>
+            <select id="deal-sort">
+              <option value="drop">Maior queda</option>
+              <option value="price">Menor preço</option>
+              <option value="recent">Mais recente</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="count mono" id="deal-count" aria-live="polite"></p>
+      <ol class="grid deals" id="deals" aria-busy="true">
+        {skel(6).map(() => <li class="card sk-card"><span class="sk" /><span class="sk" /><span class="sk sk--short" /></li>)}
+      </ol>
+      <div class="more"><button class="btn" type="button" id="deals-more" hidden>Ver mais achados</button></div>
+    </section>
+
+    <section class="sec wrap" id="termometro" aria-labelledby="h-termo">
+      <header class="sec__head">
+        <p class="sec__num">02 · Termômetro</p>
+        <h2 id="h-termo">Como cada categoria se mexeu no mês</h2>
+        <p class="sec__note">Mediana do mês atual contra a do mês passado.</p>
+      </header>
+      <ul class="grid termo" id="trends">
+        {skel(4).map(() => <li class="tcell sk-card"><span class="sk" /><span class="sk sk--num" /></li>)}
+      </ul>
+    </section>
+
+    <section class="sec wrap" id="catalogo" aria-labelledby="h-cat">
+      <header class="sec__head">
+        <p class="sec__num">03 · Catálogo</p>
+        <h2 id="h-cat">Tudo o que está no radar</h2>
+        <p class="sec__note">O selo compara o preço de agora com o histórico do próprio produto.</p>
+      </header>
+      <div class="filters">
+        <label class="search">
+          <span class="vh">Buscar produto</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+          <input type="search" id="cat-q" placeholder="Buscar: rtx 4060, ssd 1tb, ryzen…" autocomplete="off" enterkeyhint="search" />
+        </label>
+        <label class="select">
+          <span class="vh">Categoria</span>
+          <select id="cat-cat"><option value="">Todas as categorias</option></select>
+        </label>
+        <label class="select">
+          <span class="vh">Selo</span>
+          <select id="cat-verdict">
+            <option value="">Todos os selos</option>
+            <option value="compra-agora">Compra agora</option>
+            <option value="bom-preco">Preço bom</option>
+            <option value="espera">Espera</option>
+            <option value="sem-historico">Pouco histórico</option>
+          </select>
+        </label>
+      </div>
+      <p class="count mono" id="cat-count" aria-live="polite"></p>
+      <ul class="grid catalog" id="catalog" aria-busy="true">
+        {skel(6).map(() => <li class="pcard sk-card"><span class="sk" /><span class="sk sk--short" /></li>)}
+      </ul>
+      <div class="more"><button class="btn" type="button" id="cat-more" hidden>Mostrar mais</button></div>
+    </section>
+
+    <section class="sec wrap" id="recordes" aria-labelledby="h-rec">
+      <header class="sec__head">
+        <p class="sec__num">04 · Recordes</p>
+        <h2 id="h-rec">Os melhores preços que já registramos</h2>
+        <p class="sec__note">Para calibrar a expectativa: é até aqui que esses produtos já chegaram.</p>
+      </header>
+      <ol class="records" id="records"></ol>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot__in">
+      <p class="foot__brand"><strong>{BRAND.name}</strong> — {BRAND.description}</p>
+      <p>{BRAND.disclosure}</p>
+      <p>Preços e estoque mudam rápido. Confira o valor final na loja antes de pagar.</p>
+      <p class="mono">© {year} {BRAND.name}</p>
+    </div>
+  </footer>
+
+  <dialog class="sheet" id="curve" aria-labelledby="curve-title">
+    <div class="sheet__in">
+      <header class="sheet__head">
+        <div>
+          <p class="eyebrow" id="curve-meta"></p>
+          <h2 id="curve-title" class="sheet__title"></h2>
+        </div>
+        <button class="icon-btn" type="button" id="curve-close" aria-label="Fechar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <dl class="sheet__nums" id="curve-nums"></dl>
+      <div class="chart" id="curve-chart" aria-label="Gráfico do histórico de preço" role="img"></div>
+      <p class="chart__legend" aria-hidden="true">
+        <span class="lg lg--price">preço do dia</span>
+        <span class="lg lg--median">mediana 30d</span>
+        <span class="lg lg--target">preço-alvo</span>
+        <span class="lg lg--low">menor já visto</span>
+      </p>
+      <p class="sheet__note">Preço-alvo = um valor que só apareceu em 1 de cada 4 dias do histórico. Abaixo dele, costuma valer a compra.</p>
+      <footer class="sheet__foot" id="curve-foot"></footer>
+    </div>
+  </dialog>
+</Base>
+
+<script>
+  import '../client/app';
+</script>

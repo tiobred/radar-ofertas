@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { BRAND } from '../../config/brand';
+---
+
+<Base title="Página não encontrada" noindex>
+  <main class="wrap nf">
+    <p class="eyebrow">Erro 404</p>
+    <p class="nf__code" aria-hidden="true">4<span>0</span>4</p>
+    <h1 class="nf__title">Esse endereço saiu do radar.</h1>
+    <p class="sec__note">O link pode estar quebrado ou o produto não é mais monitorado. Os achados de hoje continuam na página inicial.</p>
+    <a class="btn btn--ink" href={import.meta.env.BASE_URL}>Voltar para o {BRAND.name}</a>
+  </main>
+</Base>
