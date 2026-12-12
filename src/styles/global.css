@@ -264,6 +264,16 @@ a { color: inherit; }
 /* ---------- catálogo ---------- */
 .pcard { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .pcard__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.pcard__body { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; }
+.pcard__body .thumb { width: 72px; height: 72px; }
+.pdet { border-top: 1px dashed var(--rule); padding-top: 8px; font-size: 0.85rem; }
+.pdet summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font: 600 0.78rem var(--f-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--mute); }
+.pdet summary:hover { color: var(--ink); }
+.pdet[open] summary { color: var(--ink); }
+.pdet__title { margin: 6px 0 10px; overflow-wrap: anywhere; }
+.pdet dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; }
+.pdet dt { color: var(--mute); }
+.pdet dd { margin: 0; text-align: right; }
 .pcard__title { font: 600 0.93rem/1.3 var(--f-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; min-height: 2.6em; }
 .pcard__nums { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: auto; }
 .pcard__nums .meta { margin-top: 4px; }

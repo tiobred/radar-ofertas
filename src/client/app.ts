@@ -340,6 +340,25 @@ function spark(values: number[]) {
   );
 }
 
+/** "Ver detalhes": título completo e o que a loja informa sobre o produto. */
+function details(p: ProductSummary) {
+  const rows: [string, string][] = [];
+  if (p.shopName) rows.push(['Vendedor', p.shopName]);
+  if (p.rating) rows.push(['Avaliação', `${p.rating.toFixed(1).replace('.', ',')} de 5`]);
+  if (p.sales) rows.push(['Vendidos', num(p.sales)]);
+  if (p.listCents) rows.push(['Preço "de" na loja', brl(p.listCents)]);
+  rows.push(['Menor já visto', `${brl(p.lowestCents)} em ${day(p.lowestAt)}`]);
+  if (p.targetCents != null) rows.push(['Preço-alvo', brl(p.targetCents)]);
+  return h(
+    'details',
+    { class: 'pdet' },
+    h('summary', null, 'Ver detalhes'),
+    h('p', { class: 'pdet__title' }, p.title),
+    h('dl', null, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, v)])),
+    h('p', { class: 'meta' }, 'Preço à vista no app da loja. Descontos de Pix ou cupom aparecem só no checkout.'),
+  );
+}
+
 function productCard(p: ProductSummary) {
   return h(
     'li',
@@ -350,7 +369,8 @@ function productCard(p: ProductSummary) {
       h('span', { class: `seal seal--${p.verdict}` }, VERDICT[p.verdict] ?? p.verdict),
       h('span', { class: 'meta' }, catLabel(p.categoryId), ' · ', store(p.store)),
     ),
-    h('h3', { class: 'pcard__title' }, p.title),
+    h('div', { class: 'pcard__body' }, thumb(p.imageUrl, p.title, 72), h('h3', { class: 'pcard__title' }, p.title)),
+    details(p),
     h(
       'div',
       { class: 'pcard__nums' },

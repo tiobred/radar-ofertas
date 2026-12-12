@@ -130,6 +130,8 @@ export interface ProductSummary {
   targetCents: number | null; // preço-alvo sugerido (percentil 25 do histórico)
   verdict: Verdict;
   rating?: number;
+  sales?: number; // vendidos (informado pela loja)
+  listCents?: number; // preço "de" informado pela loja (pode ser inflado)
   available: boolean; // false se sumiu nas últimas coletas
   /** mini tendência: últimos até 14 menores preços diários (centavos), do mais antigo ao mais novo */
   spark: number[];

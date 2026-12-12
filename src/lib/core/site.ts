@@ -67,6 +67,8 @@ export function buildSiteData(state: PersistedState, now: Date, opts: BuildOptio
       targetCents: s.targetCents,
       verdict: verdictFor(lastCents, s),
       rating: p.rating,
+      ...(p.sales ? { sales: p.sales } : {}),
+      ...(p.last.originalPriceCents && p.last.originalPriceCents > lastCents ? { listCents: p.last.originalPriceCents } : {}),
       available: p.missStreak < UNAVAILABLE_AFTER_MISSES,
       spark: entries.slice(-SPARK_DAYS).map(([, v]) => v),
     });
